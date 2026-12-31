@@ -1,0 +1,62 @@
+name: USB Link - verify and stage preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, cap/usb-link]
+    paths: ['usb-link/**', '.github/workflows/usb-link-preview.yml']
+  pull_request:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: usb-link
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install .
+      - run: python -m unittest discover -s tests -v
+      - run: python scripts/build-portable.py --out build-linux
+      - run: python build-linux/CAP-USBIP-Admin.pyz --help
+      - run: python build-linux/CAP-USBIP-Gateway.pyz --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USB-Link-Linux-server-admin-preview
+          path: usb-link/build-linux/*.pyz
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install ".[desktop]" pyinstaller
+      - name: Test native desktop
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest tests.test_desktop_qt tests.test_desktop_model -v
+      - name: Build directory-based portable app (replaceable Qt libraries)
+        run: ./scripts/build-windows.ps1 -Python python -Out build-win
+      - name: Frozen offline smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'build-win/USB-Link/USB-Link.exe'
+          $shot = Join-Path $PWD 'build-win/USB-Link/DEMO.png'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', $shot) -WindowStyle Hidden -PassThru -Wait
+          if($p.ExitCode -ne 0 -or !(Test-Path -LiteralPath $shot)){throw 'Frozen self-test failed'}
+          python scripts/collect-notices.py build-win/USB-Link/ThirdPartyNotices
+          Copy-Item README.md build-win/USB-Link/README.md
+          Copy-Item LICENSE build-win/USB-Link/LICENSE
+          Copy-Item SECURITY.md build-win/USB-Link/SECURITY.md
+          Copy-Item docs/QUICKSTART.md build-win/USB-Link/QUICKSTART.md
+          python -m pip freeze | Set-Content build-win/USB-Link/BUILD-DEPENDENCIES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USB-Link-Windows-x64-preview
+          path: usb-link/build-win/USB-Link/

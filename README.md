@@ -1,4 +1,17 @@
-﻿<p align="center">
+﻿<!-- USB Link fork addition: upstream README follows unchanged. -->
+## USB Link · USB 设备共享管理 (preview)
+
+This fork preserves **[vadimgrn/usbip-win2](https://github.com/vadimgrn/usbip-win2)**, its original driver, history and BSD license. Our separately licensed MIT companion adds a compact VH-inspired workflow, per-device ownership, per-computer mutual-TLS authorization, a revocable Linux gateway, and tray status.
+
+**[USB Link documentation / 中文说明](usb-link/README.md)** · **[Installation and enrollment](usb-link/docs/QUICKSTART.md)** · **[Portable packages](usb-link/docs/PORTABLE.md)**
+
+![USB Link Navy preview](usb-link/docs/screenshots/WINDOWS-PUBLIC-NAVY-DEMO.png)
+
+Source preview; install the signed upstream driver separately. Do not expose raw USB/IP. No real endpoint or keys are shipped. The original upstream README is retained below.
+
+---
+
+<p align="center">
   <img src="userspace/wusbip/resources/USBip.svg" width="256" alt="USBip logo"/>
 </p>
 

@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+state/
+handoff/
+*.key
+*.crt
+*.srl
+bundle-*.json
+
+# Never commit enrollment profiles or credentials
+*.pem
+*.p12
+*.pfx
+*.p7b
+.cap-usbip/
+policy.json
+*.pid
+*.log
+.env*
+*.zip
+*.exe
