@@ -2,13 +2,14 @@
 from __future__ import annotations
 import argparse, asyncio, os, queue, re, socket, sys, threading, time
 from pathlib import Path
-from PySide6.QtCore import Qt, QTimer, QSize, QPoint
+from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QEvent
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QPainter, QPen, QPixmap, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QTableWidget,
  QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QFileDialog,QInputDialog,QMessageBox,QMenu,
  QSystemTrayIcon,QDialog,QListWidget,QStyledItemDelegate,QStyle,QStyleOptionViewItem)
 from cap_usbip.desktop import Controller, action_state, status_role, device_text, connection_summary, ASSETS
 from cap_usbip.client import ClientProfile, ClientError, enroll_bundle
+from cap_usbip.native_caption import apply_native_caption
 
 P=dict(bg="#1e293b",bar="#111b2b",surface="#1b2336",border="#475569",rule="#35445c",
        fg="#f8fafc",dim="#c3cfde",muted="#a5b6cc",sel="#93c5fd",green="#86efac",amber="#fbd389",
@@ -102,9 +103,8 @@ class Navy(QWidget):
         super().__init__();self.demo=demo;self.profiles_dir=Path(profiles);self.controller=Controller(executable)
         self.profiles={};self.rows={};self.health={};self.operations=set();self.refreshing=set();self.pending=0;self.last_refresh="—"
         self.events=queue.Queue();self.loop=asyncio.new_event_loop();self.loopthread=threading.Thread(target=self.loop.run_forever,daemon=True);self.loopthread.start()
-        self.setWindowTitle("USB Link · USB 设备共享");self.setWindowIcon(QIcon(str(ASSETS/"cap-usbip.ico")));self.setMinimumSize(490,318);self.resize(528,344);self.setStyleSheet(STYLE);self.setFont(ui_font())
+        self.setWindowTitle("USB Link · 设备共享管理"+(" · 离线演示" if demo else ""));self.setWindowIcon(QIcon(str(ASSETS/"cap-usbip.ico")));self.setMinimumSize(490,318);self.resize(528,344);self.setStyleSheet(STYLE);self.setFont(ui_font())
         root=QVBoxLayout(self);root.setContentsMargins(12,8,12,8);root.setSpacing(6)
-        header=QHBoxLayout();brand_icon=QLabel();brand_icon.setPixmap(icon("link",P["sel"]).pixmap(QSize(16,16)));header.addWidget(brand_icon);brand=QLabel("USB Link");brand.setProperty("role","title");header.addWidget(brand);cap=QLabel("设备共享管理"+(" · 离线演示" if demo else ""));cap.setProperty("muted",True);header.addWidget(cap);header.addStretch();root.addLayout(header)
         bar=QHBoxLayout();self.server=QComboBox();self.server.addItem("全部服务器",None);self.server.currentIndexChanged.connect(self.rebuild);bar.addWidget(self.server,1)
         self.refresh_btn=self.button("刷新","refresh",lambda:self.refresh(True));self.settings_btn=self.button("设置","settings",self.settings);self.import_btn=self.button("授权","plus",self.add_profile)
         for b in (self.refresh_btn,self.settings_btn,self.import_btn):bar.addWidget(b)
@@ -126,6 +126,17 @@ class Navy(QWidget):
         self.poll=QTimer(self);self.poll.timeout.connect(self.poll_events);self.poll.start(80)
         self.timer=QTimer(self);self.timer.timeout.connect(self.refresh)
         if start_timer:self.timer.start(4000)
+    def _sync_caption(self):
+        # Native Windows owns window movement, resizing, system menus, and buttons.
+        if sys.platform=="win32" and QApplication.platformName()=="windows":
+            apply_native_caption(int(self.winId()),P["bg"],P["fg"])
+    def showEvent(self,event):
+        super().showEvent(event)
+        self._sync_caption()
+    def changeEvent(self,event):
+        super().changeEvent(event)
+        if self.isVisible() and event.type() in (QEvent.Type.PaletteChange,QEvent.Type.ApplicationPaletteChange):
+            self._sync_caption()
     def button(self,label,name,callback):
         b=QPushButton(icon(name),label);b.setIconSize(QSize(16,16));b.clicked.connect(callback);return b
     def note(self,s,error=False):

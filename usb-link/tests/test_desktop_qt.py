@@ -5,6 +5,8 @@ os.environ.setdefault("QT_QPA_PLATFORM","offscreen")
 try:
     from PySide6.QtWidgets import QApplication
     from cap_usbip.desktop_qt import Navy, kind
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
 except ImportError:
     QApplication=None
 
@@ -29,6 +31,16 @@ class TestNavy(unittest.TestCase):
         self.assertTrue(self.w.flags()["release"])
         with patch.object(self.w,"ask_release",return_value=True):self.w.release()
         self.assertTrue(self.w.flags()["attach"])
+    def test_single_native_title_and_native_frame(self):
+        self.assertEqual(self.w.windowTitle(),"USB Link · 设备共享管理 · 离线演示")
+        self.assertFalse(self.w.windowFlags() & Qt.WindowType.FramelessWindowHint)
+        self.assertFalse(any(label.text()=="USB Link" for label in self.w.findChildren(QLabel)))
+        self.assertEqual(self.w.table.rowCount(),5)
+        self.assertTrue(self.w.table.isVisible())
+        self.w.showMaximized();self.app.processEvents()
+        self.assertTrue(self.w.isMaximized())
+        self.w.showNormal();self.app.processEvents()
+        self.assertFalse(self.w.isMaximized())
     def test_stale_rejected_and_pending(self):
         self.w.table.selectRow(3);self.w.update_rows("demo",dict(ok=False,error="synthetic transport failure"))
         self.assertFalse(any(self.w.flags().values()))

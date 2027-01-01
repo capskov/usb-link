@@ -4,7 +4,7 @@ A compact desktop companion and self-hosted authenticated USB/IP gateway for sma
 
 **Preview / 预览版**: the Windows x64 navy interface has been built and read-only tested with a real authenticated Linux gateway. The earlier gateway/desktop implementation was tested with physical attach/detach and confirmed release; the new Qt frontend is still a preview, not a blanket compatibility or security guarantee.
 
-![USB Link dark desktop (simulated devices)](docs/screenshots/WINDOWS-PUBLIC-NAVY-DEMO.png)
+![USB Link dark desktop (simulated devices)](docs/screenshots/R10-NATIVE-NAVY-DEMO.png)
 
 ![Tray status overlay (simulated devices)](docs/screenshots/tray-demo.png)
 

@@ -5,7 +5,7 @@ This fork preserves **[vadimgrn/usbip-win2](https://github.com/vadimgrn/usbip-wi
 
 **[USB Link documentation / 中文说明](usb-link/README.md)** · **[Installation and enrollment](usb-link/docs/QUICKSTART.md)** · **[Portable packages](usb-link/docs/PORTABLE.md)**
 
-![USB Link Navy preview](usb-link/docs/screenshots/WINDOWS-PUBLIC-NAVY-DEMO.png)
+![USB Link Navy preview](usb-link/docs/screenshots/R10-NATIVE-NAVY-DEMO.png)
 
 Source preview; install the signed upstream driver separately. Do not expose raw USB/IP. No real endpoint or keys are shipped. The original upstream README is retained below.
 
