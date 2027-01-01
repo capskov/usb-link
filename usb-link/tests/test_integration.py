@@ -110,6 +110,7 @@ class SecureUsbipIntegrationTests(unittest.IsolatedAsyncioTestCase):
             server_key=self.srv_key,
             policy_path=self.policy_path,
             policy_poll_interval=0.1,
+            sysfs_root=self.root / "isolated-sysfs",
         )
         await self.gateway.start()
 
@@ -529,6 +530,48 @@ class SecureUsbipIntegrationTests(unittest.IsolatedAsyncioTestCase):
             wa.close()
             wb.close()
             await asyncio.gather(wa.wait_closed(), wb.wait_closed(), return_exceptions=True)
+
+    async def test_confirmed_own_orphan_release_is_device_scoped(self) -> None:
+        alice = self.alice.build_ssl_context(ALPN_USBIP)
+        bob = self.bob.build_ssl_context(ALPN_USBIP)
+        sa, _, ra, wa = await open_import_session("127.0.0.1", self.gateway.bound_port, "1-1", ssl_ctx=alice, server_hostname="localhost")
+        sb, _, rb, wb = await open_import_session("127.0.0.1", self.gateway.bound_port, "1-2", ssl_ctx=bob, server_hostname="localhost")
+        self.assertEqual((sa,sb),(STATUS_OK,STATUS_OK))
+        try:
+            d=next(d for d in (await ctrl_request(self.alice, {"op":"list"}))["devices"] if d["device_id"]=="license-key-a")
+            self.assertEqual(d["ownership"],"self");self.assertTrue(d["can_release"])
+            plan=await ctrl_request(self.alice, {"op":"prepare_release","device_id":"license-key-a"})
+            self.assertTrue(plan["ok"]);self.assertIn("1-1",self.fake_usbipd.active_imports)
+            result=await ctrl_request(self.alice, {"op":"confirm_release","device_id":"license-key-a","token":plan["token"]})
+            self.assertTrue(result["ok"])
+            for _ in range(30):
+                if "1-1" not in self.fake_usbipd.active_imports:break
+                await asyncio.sleep(.05)
+            self.assertNotIn("1-1",self.fake_usbipd.active_imports);self.assertIn("1-2",self.fake_usbipd.active_imports)
+        finally:
+            wa.close();wb.close()
+            await asyncio.gather(wa.wait_closed(),wb.wait_closed(),return_exceptions=True)
+
+    async def test_authenticated_hostname_is_display_only(self) -> None:
+        from cap_usbip.desktop import Controller
+        from unittest.mock import patch
+        with patch("cap_usbip.desktop.socket.gethostname",return_value="ACTUAL-PC"):
+            reply=await Controller("DO_NOT_RUN").query(self.alice)
+        self.assertTrue(reply["ok"])
+        self.assertEqual({d["device_id"] for d in reply["devices"]},{"license-key-a"})
+        sa,_,_,wa=await open_import_session("127.0.0.1",self.gateway.bound_port,"1-1",ssl_ctx=self.alice.build_ssl_context(ALPN_USBIP),server_hostname="localhost")
+        self.assertEqual(sa,STATUS_OK)
+        try:
+            dev=next(d for d in (await ctrl_request(self.bob,{"op":"list"}))["devices"] if d["device_id"]=="license-key-a")
+            self.assertEqual(dev["occupied_by_computer"],"ACTUAL-PC")
+            self.assertEqual(dev["occupied_by_name"],"Alice Chen")
+            self.assertEqual(dev["ownership"],"other")
+            await ctrl_request(self.bob,{"op":"list","computer_name":"ACTUAL-PC"})
+            dev=next(d for d in (await ctrl_request(self.bob,{"op":"list"}))["devices"] if d["device_id"]=="license-key-a")
+            self.assertEqual(dev["ownership"],"other")
+            self.assertFalse(dev["can_release"])
+        finally:
+            wa.close();await wa.wait_closed()
 
     async def test_upstream_drop_releases_occupancy_for_reconnect(self) -> None:
         alice_ctx = self.alice.build_ssl_context(ALPN_USBIP)

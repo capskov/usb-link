@@ -20,6 +20,7 @@ import sys
 import json
 
 from cap_usbip.tray_win import WinTray, work_area
+from cap_usbip.driver_setup import resolve_driver
 
 from cap_usbip.client import (ClientProfile, ClientError, ScopedLoopbackBridge,
     ctrl_request, enroll_bundle, build_usbip_win2_attach_cmd, parse_vhci_ports)
@@ -60,10 +61,11 @@ class Controller:
         return str(profile.client_cert_path.parent.resolve())
 
     async def query(self, profile):
-        return await ctrl_request(profile, {"op":"list"})
+        return await ctrl_request(profile, {"op":"list","computer_name":socket.gethostname()[:64]})
 
     async def _run(self, *args):
-        exe = shutil.which(self.executable) or self.executable
+        exe = resolve_driver(self.executable)
+        if not exe:raise ClientError("未安装 USB/IP 核心驱动或找不到 usbip.exe，请使用完整安装包。")
         proc = await asyncio.create_subprocess_exec(exe, *args,
                  stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
@@ -77,12 +79,8 @@ class Controller:
         return out.decode("utf-8", errors="replace")
 
     async def attach(self, profile, device_id):
-        import sys
-        # Warn/fail locally if a per-computer credential is moved to another
-        # machine. Server still treats the registered certificate as authority.
-        if (sys.platform == "win32" and profile.computer_name and
-                socket.gethostname().split(".")[0].casefold() != profile.computer_name.split(".")[0].casefold()):
-            raise ClientError("授权登记的电脑名称与本机不符，请向管理员申请本机独立授权")
+        # The certificate, not the mutable computer name, determines authority.
+        # The actual hostname is sent by query() for occupancy display only.
         key = (self.profile_key(profile), device_id)
         async with self.lock:
             if key in self.sessions:
@@ -131,9 +129,32 @@ def action_state(device: dict | None, local: bool = False, pending: bool = False
     return {
         "attach": bool(d and status == "available" and not local and not pending),
         "detach": bool(d and local and not pending),
-        "release": bool(d and status == "busy" and d.get("ownership") == "other"
-                        and d.get("can_release") and not pending),
+        "release": bool(d and status == "busy" and d.get("ownership") in ("self", "other")
+                        and d.get("can_release") and not local and not pending),
     }
+
+
+def remove_local_profile(profiles_dir: Path, key: str) -> None:
+    """Remove only a known direct profile directory; never alter server authorization."""
+    path = Path(key)
+    root = profiles_dir.resolve()
+    if path.is_symlink() or path.resolve().parent != root or not path.is_dir():
+        raise ClientError("授权目录不安全或不存在")
+    if not (path / "profile.json").is_file():
+        raise ClientError("不是已导入的授权目录")
+    # rmtree does not follow directory symlinks. Reject symlink entries outright.
+    if any(p.is_symlink() for p in path.iterdir()):
+        raise ClientError("授权目录含符号链接，未删除")
+    shutil.rmtree(path)
+
+
+def profile_remove_blocked(key, rows, sessions, operations, refreshing):
+    if any(k == key for k, _ in sessions) or key in refreshing:
+        return True
+    if any(iid.startswith(key + "::") for iid in operations):
+        return True
+    return any(k == key and d.get("status") == "busy" and
+               d.get("ownership") == "self" for k, d in rows)
 
 
 def status_role(d: dict) -> str:
@@ -478,8 +499,10 @@ class App:
         if self.demo: return
         item=self.filedialog.askopenfilename(title="导入服务器授权文件",filetypes=[("授权 JSON","*.json")],parent=self.root)
         if not item: return
-        name=self.simpledialog.askstring("服务器名称","保存名称（例如 公司NAS）",parent=self.root)
-        if not name or not re.fullmatch(r"[\w\- ]{1,40}",name): return
+        name=self.simpledialog.askstring("服务器备注名称","仅为备注（例如 公司NAS），地址和端口由授权文件读取",parent=self.root)
+        if name is None:return
+        if not re.fullmatch(r"[\w\- ]{1,40}",name):
+            self.messagebox.showwarning("名称不合规","请填写1至40个字母、数字、汉字、空格或连字符。",parent=self.root);return
         folder=self.profiles_dir/name
         if folder.exists():
             self.messagebox.showwarning("名称已存在","请使用其他名称，不覆盖原有凭证。",parent=self.root)
@@ -638,7 +661,7 @@ class App:
             owner=d.get("occupied_by_computer") or r.get("occupied_by_name") or "其他使用者"
             if self.messagebox.askyesno("确认释放设备",
                 f"设备：{r['label']}\n当前使用者：{owner}\n\n"
-                "释放会中断对方正在运行的软件。确定只释放这一个设备？",
+                "释放会中断当前连接正在运行的软件。确定只释放这一个设备？",
                 default="no",parent=self.root):
                 confirming[0]=True
                 def confirmed(result):

@@ -33,12 +33,39 @@ class DesktopModelTests(unittest.TestCase):
         own={"status":"busy","ownership":"self","can_release":True}
         self.assertFalse(action_state(own,local=True)["release"])
         self.assertTrue(action_state(own,local=True)["detach"])
+        self.assertTrue(action_state(own,local=False)["release"])
+        self.assertFalse(action_state(own,local=False)["detach"])
+        self.assertFalse(action_state(own,local=False,pending=True)["release"])
+        self.assertFalse(action_state(dict(own,can_release=False))["release"])
         other={"status":"busy","ownership":"other","can_release":True}
         self.assertTrue(action_state(other)["release"])
         self.assertFalse(action_state(other,pending=True)["release"])
         self.assertFalse(action_state({"status":"busy_unknown","can_release":True})["release"])
         self.assertFalse(action_state({"status":"stale","can_release":True})["release"])
         self.assertFalse(action_state({"status":"available"},pending=True)["attach"])
+
+    def test_remove_profile_is_scoped(self):
+        import tempfile
+        from pathlib import Path
+        from cap_usbip.desktop import remove_local_profile, profile_remove_blocked
+        from cap_usbip.client import ClientError
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"profiles"
+            root.mkdir()
+            keep=root/"valid";keep.mkdir();(keep/"profile.json").write_text("{}")
+            bad=root/"mistake";bad.mkdir();(bad/"profile.json").write_text("{}")
+            other=Path(tmp)/"other";other.mkdir();(other/"profile.json").write_text("{}")
+            key=str(bad.resolve())
+            self.assertTrue(profile_remove_blocked(key,[],{(key,"one"):object()},set(),set()))
+            self.assertTrue(profile_remove_blocked(key,[(key,{"status":"busy","ownership":"self"})],{},set(),set()))
+            self.assertTrue(profile_remove_blocked(key,[],{}, {key+"::one"},set()))
+            self.assertTrue(profile_remove_blocked(key,[],{},set(),{key}))
+            self.assertFalse(profile_remove_blocked(key,[(key,{"status":"busy","ownership":"other"})],{},set(),set()))
+            with self.assertRaises(ClientError):remove_local_profile(root,str(other))
+            link=root/"linked";link.symlink_to(other,target_is_directory=True)
+            with self.assertRaises(ClientError):remove_local_profile(root,str(link))
+            remove_local_profile(root,key)
+            self.assertFalse(bad.exists());self.assertTrue(keep.exists());self.assertTrue(other.exists())
 
     def test_status_roles(self):
         self.assertEqual(status_role({"status":"available"}),"available")

@@ -63,7 +63,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_enroll.add_argument("--client-id", required=True, help="Unique colleague slug (e.g. alice)")
     p_enroll.add_argument("--display-name", default="", help="Human-readable colleague name")
     p_enroll.add_argument("--computer-name", default=None,
-        help="Actual Windows computer name, one distinct certificate per machine")
+        help="Optional legacy registered name; omit for automatic display. Use a distinct certificate per recipient/computer")
     p_enroll.add_argument("--allow", action="append", default=[], help="Allowed device_id (repeatable)")
     p_enroll.add_argument("--server-host", required=True, help="Gateway address reachable by colleague")
     p_enroll.add_argument("--server-port", type=int, default=32443, help="Gateway mTLS port")

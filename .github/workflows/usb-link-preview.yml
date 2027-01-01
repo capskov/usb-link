@@ -38,7 +38,7 @@ jobs:
       - name: Test native desktop
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m unittest tests.test_desktop_qt tests.test_desktop_model -v
+        run: python -m unittest tests.test_desktop_qt tests.test_desktop_model tests.test_driver_setup tests.test_native_caption -v
       - name: Build directory-based portable app (replaceable Qt libraries)
         run: ./scripts/build-windows.ps1 -Python python -Out build-win
       - name: Frozen offline smoke test
@@ -56,6 +56,18 @@ jobs:
           Copy-Item SECURITY.md build-win/USB-Link/SECURITY.md
           Copy-Item docs/QUICKSTART.md build-win/USB-Link/QUICKSTART.md
           python -m pip freeze | Set-Content build-win/USB-Link/BUILD-DEPENDENCIES.txt
+      - name: Bundle verified original signed core installer
+        shell: pwsh
+        run: |
+          $driverDir = Join-Path $PWD 'build-win/USB-Link/Drivers'
+          New-Item -ItemType Directory -Path $driverDir | Out-Null
+          $driver = Join-Path $driverDir 'USBip-0.9.8.1-x64.exe'
+          $url = 'https://github.com/vadimgrn/usbip-win2/releases/download/v.0.9.8.1/USBip-0.9.8.1-x64.exe'
+          Invoke-WebRequest -Uri $url -OutFile $driver
+          if ((Get-FileHash $driver -Algorithm SHA256).Hash.ToLowerInvariant() -ne '38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a') { throw 'Upstream driver checksum mismatch' }
+          Copy-Item ../LICENSE.txt (Join-Path $driverDir 'UPSTREAM-BSD-LICENSE.txt')
+          "Original unmodified installer: $url" | Set-Content (Join-Path $driverDir 'UPSTREAM-SOURCE.txt')
+          "SHA256: 38cad6d4432b52d5bb9409d9ad03b72fdffc4ada4cd3a48fbeca1a2752a8518a" | Add-Content (Join-Path $driverDir 'UPSTREAM-SOURCE.txt')
       - uses: actions/upload-artifact@v4
         with:
           name: USB-Link-Windows-x64-preview

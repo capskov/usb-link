@@ -6,10 +6,12 @@ from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QEvent
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetrics, QIcon, QPainter, QPen, QPixmap, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QTableWidget,
  QTableWidgetItem,QHeaderView,QAbstractItemView,QComboBox,QFileDialog,QInputDialog,QMessageBox,QMenu,
- QSystemTrayIcon,QDialog,QListWidget,QStyledItemDelegate,QStyle,QStyleOptionViewItem)
-from cap_usbip.desktop import Controller, action_state, status_role, device_text, connection_summary, ASSETS
+ QSystemTrayIcon,QDialog,QListWidget,QListWidgetItem,QStyledItemDelegate,QStyle,QStyleOptionViewItem)
+from cap_usbip.desktop import (Controller, action_state, status_role, device_text, connection_summary, ASSETS,
+                               remove_local_profile, profile_remove_blocked)
 from cap_usbip.client import ClientProfile, ClientError, enroll_bundle
 from cap_usbip.native_caption import apply_native_caption
+from cap_usbip.driver_setup import resolve_driver, bundled_installer, install_windows_driver
 
 P=dict(bg="#1e293b",bar="#111b2b",surface="#1b2336",border="#475569",rule="#35445c",
        fg="#f8fafc",dim="#c3cfde",muted="#a5b6cc",sel="#93c5fd",green="#86efac",amber="#fbd389",
@@ -102,6 +104,7 @@ class Navy(QWidget):
     def __init__(self, profiles, executable, demo=False, start_timer=True):
         super().__init__();self.demo=demo;self.profiles_dir=Path(profiles);self.controller=Controller(executable)
         self.profiles={};self.rows={};self.health={};self.operations=set();self.refreshing=set();self.pending=0;self.last_refresh="—"
+        self.installing_driver=False
         self.events=queue.Queue();self.loop=asyncio.new_event_loop();self.loopthread=threading.Thread(target=self.loop.run_forever,daemon=True);self.loopthread.start()
         self.setWindowTitle("USB Link · 设备共享管理"+(" · 离线演示" if demo else ""));self.setWindowIcon(QIcon(str(ASSETS/"cap-usbip.ico")));self.setMinimumSize(490,318);self.resize(528,344);self.setStyleSheet(STYLE);self.setFont(ui_font())
         root=QVBoxLayout(self);root.setContentsMargins(12,8,12,8);root.setSpacing(6)
@@ -125,7 +128,10 @@ class Navy(QWidget):
         self.load_profiles();self.refresh()
         self.poll=QTimer(self);self.poll.timeout.connect(self.poll_events);self.poll.start(80)
         self.timer=QTimer(self);self.timer.timeout.connect(self.refresh)
-        if start_timer:self.timer.start(4000)
+        if start_timer:
+            self.timer.start(4000)
+            if not self.demo and sys.platform=="win32" and not resolve_driver(self.controller.executable):
+                QTimer.singleShot(0,self.ensure_driver)
     def _sync_caption(self):
         # Native Windows owns window movement, resizing, system menus, and buttons.
         if sys.platform=="win32" and QApplication.platformName()=="windows":
@@ -156,16 +162,49 @@ class Navy(QWidget):
         if self.demo:self.note("离线演示不导入实际授权");return
         file,_=QFileDialog.getOpenFileName(self,"导入服务器授权文件","","授权 JSON (*.json)")
         if not file:return
-        name,ok=QInputDialog.getText(self,"保存服务器","服务器名称")
-        if not ok or not re.fullmatch(r"[\w\- ]{1,40}",name):return
+        name,ok=QInputDialog.getText(self,"保存服务器","服务器备注名称（地址和端口由授权文件读取）")
+        if not ok:return
+        if not re.fullmatch(r"[\w\- ]{1,40}",name):
+            QMessageBox.warning(self,"名称不合规","请填写1至40个字母、数字、汉字、空格或连字符。");return
         folder=self.profiles_dir/name
         if folder.exists():QMessageBox.warning(self,"名称已存在","请使用其他名称，不覆盖原有凭证。");return
         try:enroll_bundle(Path(file),folder);self.load_profiles();self.refresh(True)
         except (ClientError,ValueError,OSError) as exc:self.note(str(exc),True)
+    def remove_profile(self,key):
+        if self.demo or key not in self.profiles:return False
+        if profile_remove_blocked(key,self.rows.values(),self.controller.sessions,self.operations,self.refreshing):
+            QMessageBox.warning(self,"暂不能删除","请先断开该授权使用的设备，或等待正在进行的操作结束。")
+            return False
+        if QMessageBox.question(self,"删除本机授权",
+                f"删除本机保存的授权「{Path(key).name}」？\n服务器的授权不会被撤销，原始授权文件可以重新导入。",
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:return False
+        # A nested QMessageBox event loop may have allowed a timer to refresh.
+        if profile_remove_blocked(key,self.rows.values(),self.controller.sessions,self.operations,self.refreshing):
+            QMessageBox.warning(self,"暂不能删除","状态已变化，请先断开设备或等待刷新。");return False
+        try:remove_local_profile(self.profiles_dir,key)
+        except (ClientError,OSError) as exc:self.note(str(exc),True);return False
+        self.profiles.pop(key,None);self.health.pop(key,None)
+        for iid,(k,d) in list(self.rows.items()):
+            if k==key:self.rows.pop(iid)
+        idx=self.server.findData(key)
+        if idx>=0:self.server.removeItem(idx)
+        self.rebuild();self.note("本机授权已删除");return True
     def settings(self):
-        d=QDialog(self);d.setWindowTitle("服务器设置");d.resize(420,250);l=QVBoxLayout(d);l.addWidget(QLabel("已保存服务器"));ls=QListWidget()
-        for key,p in self.profiles.items():ls.addItem(("NAS · 演示配置" if self.demo else Path(key).name+" · "+p.server_host)+"  ·  "+("在线" if self.health.get(key) else "待确认"))
-        l.addWidget(ls);l.addWidget(QLabel("外观：深海蓝   ·   紧凑密度   ·   随系统 DPI"));l.addWidget(self.button("导入授权","plus",self.add_profile));d.exec()
+        d=QDialog(self);d.setWindowTitle("服务器设置");d.resize(460,280);l=QVBoxLayout(d);l.addWidget(QLabel("已保存服务器"));ls=QListWidget()
+        def reload_list():
+            ls.clear()
+            for key,p in self.profiles.items():
+                item=QListWidgetItem(("NAS · 演示配置" if self.demo else Path(key).name+" · "+p.server_host+"："+str(p.server_port))+"  ·  "+("在线" if self.health.get(key) else "待确认"))
+                item.setData(Qt.UserRole,key);ls.addItem(item)
+            if ls.count():ls.setCurrentRow(0)
+        def add():
+            self.add_profile();reload_list()
+        def remove():
+            item=ls.currentItem()
+            if item and self.remove_profile(item.data(Qt.UserRole)):reload_list()
+        l.addWidget(ls);l.addWidget(QLabel("外观：深海蓝   ·   紧凑密度   ·   随系统 DPI"))
+        bar=QHBoxLayout();bar.addWidget(self.button("导入授权","plus",add));delete=self.button("删除授权","close",remove)
+        delete.setEnabled(False);ls.currentItemChanged.connect(lambda item,_:delete.setEnabled(bool(item) and not self.demo));bar.addWidget(delete);l.addLayout(bar);reload_list();d.exec()
     def submit(self,coro,success,done=lambda:None):
         self.pending+=1
         fut=asyncio.run_coroutine_threadsafe(coro,self.loop)
@@ -218,9 +257,13 @@ class Navy(QWidget):
         for i,iid in enumerate(ids):
             k,d=self.rows[iid]; label=d.get("label",d["device_id"]);status=device_text(d)
             if d.get("status")=="available" and self.local(k,d):status="远程已释放 · 请断开"
+            if d.get("status")=="busy" and d.get("ownership")=="self" and not self.local(k,d):
+                status="本人授权占用（可释放）" if d.get("can_release") else "本人授权占用"
             if iid in self.operations:status="正在处理…"
             items=[QTableWidgetItem(label),QTableWidgetItem(kind(d)),QTableWidgetItem("● "+status)];items[0].setIcon(icon("usb"));items[0].setData(Qt.UserRole,iid)
-            items[0].setToolTip(Path(k).name+" · "+label);items[1].setForeground(QColor(P["dim"]));items[2].setForeground(QColor(ROLES["pending" if iid in self.operations else status_role(d)]))
+            items[0].setToolTip(Path(k).name+" · "+label)
+            if d.get("occupied_by_name"):items[2].setToolTip("授权："+str(d["occupied_by_name"])+"\n电脑："+str(d.get("occupied_by_computer") or "未报告"))
+            items[1].setForeground(QColor(P["dim"]));items[2].setForeground(QColor(ROLES["pending" if iid in self.operations else status_role(d)]))
             for col,it in enumerate(items):self.table.setItem(i,col,it)
             if iid==old_id:self.table.selectRow(i)
         self.table.blockSignals(False)
@@ -231,17 +274,45 @@ class Navy(QWidget):
     def update_buttons(self):
         row=self.selected();self.sel.setText("已选  "+row[2]["label"] if row else "请选择设备")
         flags=self.flags()
+        if self.installing_driver:flags["attach"]=False
+        self.release_btn.setText("释放残留" if row and row[2].get("ownership")=="self" and flags["release"] else "强制释放")
         for name,b in (("attach",self.attach_btn),("detach",self.detach_btn),("release",self.release_btn)):
             b.setEnabled(flags[name]);b.setProperty("primary",flags[name] and name!="release");b.style().unpolish(b);b.style().polish(b)
     def op(self,iid,coro,message,success):
         self.operations.add(iid);self.note(message);self.rebuild()
         def done():self.operations.discard(iid);self.rebuild();self.refresh()
         self.submit(coro,success,done)
+    def ensure_driver(self):
+        if self.demo or sys.platform!="win32":return True
+        exe=resolve_driver(self.controller.executable)
+        if exe:
+            self.controller.executable=exe
+            return True
+        if self.installing_driver:return False
+        installer=bundled_installer()
+        if installer is None:
+            QMessageBox.warning(self,"缺少核心驱动","未检测到 USB/IP 核心驱动。请解压完整 USB Link 安装包，保留 Drivers 目录。")
+            return False
+        if QMessageBox.question(self,"首次运行 · 安装核心驱动",
+                "只需要安装一次原厂签名 USB/IP 核心驱动（不安装原版 GUI）。\nWindows 将请求管理员确认。是否继续？",
+                QMessageBox.Yes|QMessageBox.No,QMessageBox.Yes)!=QMessageBox.Yes:return False
+        self.installing_driver=True;self.note("正在安装核心驱动…")
+        def success(rc):
+            exe=resolve_driver("usbip.exe")
+            if exe:self.controller.executable=exe
+            if not exe:self.note("未找到安装后的核心程序，请检查安装或重启。",True)
+            elif rc==3010:self.note("核心驱动需要重启 Windows 才能使用。",True)
+            else:self.note("核心驱动已安装，请选择设备并连接。")
+        def done():
+            self.installing_driver=False;self.update_buttons()
+        self.submit(install_windows_driver(installer),success,done);return False
+
     def attach(self):
         row=self.selected()
         if not row or not self.flags()["attach"]:return
         iid,k,d=row
         if self.demo:d.update(status="busy",ownership="self");self.rebuild();return
+        if not self.ensure_driver():return
         self.op(iid,self.controller.attach(self.profiles[k],d["device_id"]),"正在连接 "+d["label"],lambda _:self.note(d["label"]+" 已连接到本机"))
     def detach(self):
         row=self.selected()
@@ -250,7 +321,7 @@ class Navy(QWidget):
         if self.demo:d.update(status="available",ownership=None);self.rebuild();return
         self.op(iid,self.controller.detach(self.profiles[k],d["device_id"]),"正在断开 "+d["label"],lambda _:self.note(d["label"]+" 已断开"))
     def ask_release(self,label,owner):
-        return QMessageBox.question(self,"确认强制释放",f"设备：{label}\n当前使用者：{owner}\n\n释放可能中断对方正在运行的软件。确定只释放这一个设备？",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
+        return QMessageBox.question(self,"确认强制释放",f"设备：{label}\n当前使用者：{owner}\n\n释放可能中断当前连接正在运行的软件。确定只释放这一个设备？",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes
     def release(self):
         row=self.selected()
         if not row or not self.flags()["release"]:return
@@ -262,7 +333,7 @@ class Navy(QWidget):
         continuation=[False]
         def prepared(r):
             if not r.get("ok"):self.note(r.get("error","不可释放"),True);return
-            if self.ask_release(r["label"],owner):
+            if self.ask_release(r["label"],r.get("occupied_by_name") or owner):
                 continuation[0]=True
                 def confirmed(result):self.note(d["label"]+" 已请求释放" if result.get("ok") else result.get("error","释放失败"),not result.get("ok"))
                 self.op(iid,self.controller.confirm_release(p,d["device_id"],r["token"]),"正在释放 "+d["label"],confirmed)

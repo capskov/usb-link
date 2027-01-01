@@ -161,6 +161,8 @@ class SecureUsbipGateway:
         self._sessions: Set[ActiveSession] = set()
         self._session_counter = 0
         self._release_challenges: Dict[str, tuple[str, str, str, str, float]] = {}
+        # Display-only metadata from authenticated clients. Never an authorization condition.
+        self._reported_names: Dict[str, tuple[str, float]] = {}
         self._server: Optional[asyncio.AbstractServer] = None
         self._watcher_task: Optional[asyncio.Task[None]] = None
         self._ssl_ctx = self._build_ssl_context()
@@ -396,6 +398,17 @@ class SecureUsbipGateway:
             return
 
         op = req.get("op")
+        reported=req.get("computer_name")
+        if op in ("list","whoami") and isinstance(reported,str):
+            from cap_usbip.policy import validate_computer_name
+            try:
+                name=validate_computer_name(reported)
+                if name:
+                    now=time.monotonic()
+                    self._reported_names={k:v for k,v in self._reported_names.items() if now-v[1]<60}
+                    self._reported_names[client.cert_sha256]=(name,now)
+            except PolicyError:
+                pass
         if op == "whoami":
             allowed = self._policy.authorized_devices_for(client)
             await self._send_ctrl_json(
@@ -648,7 +661,9 @@ class SecureUsbipGateway:
                 acquired_at=time.monotonic(),
                 acquired_at_iso=utc_now_iso(),
                 session_id=sess.session_id,
-                computer_name=client.visible_computer_name,
+                computer_name=(self._reported_names[client.cert_sha256][0]
+                    if client.cert_sha256 in self._reported_names and time.monotonic()-self._reported_names[client.cert_sha256][1]<60
+                    else client.visible_computer_name),
             )
             self._occupancy[busid] = lease
             sess.busid = busid

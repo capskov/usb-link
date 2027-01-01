@@ -24,7 +24,7 @@ You can instead run the guided authorization generator: `./scripts/enroll-client
 
 Adjust the listen interface only to the authorized private network after configuring the firewall. For outside access use a trusted secure transport; do not publish raw USB/IP.
 
-5. Install the signed upstream Windows client (USB/IP driver) separately. Run the desktop, import one authorization bundle, refresh, select a device and Connect. Disconnect before shutting down. Enable shared release on a registered device explicitly; only use it when permitted and the other user's work is safe.
+5. Extract the complete Windows bundle and run USB-Link.exe. If the upstream signed core is absent, accept the one-time driver prompt and normal Windows UAC. Import one authorization bundle and choose a remark; no address or exact computer name is required. Refresh, select a device and Connect. Disconnect before shutting down. Enable shared release on a registered device explicitly; only use it when permitted and the other user's work is safe.
 
 6. Revoke an individual authorization:
 
