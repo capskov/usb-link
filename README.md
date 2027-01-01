@@ -7,7 +7,9 @@ This fork preserves **[vadimgrn/usbip-win2](https://github.com/vadimgrn/usbip-wi
 
 ![USB Link Navy preview](usb-link/docs/screenshots/R10-NATIVE-NAVY-DEMO.png)
 
-Source preview; install the signed upstream driver separately. Do not expose raw USB/IP. No real endpoint or keys are shipped. The original upstream README is retained below.
+**[Download USB Link R11 preview (Windows x64 + Linux gateway/admin)](https://github.com/capskov/usb-link/releases/tag/r11)**
+
+Extract the complete Windows ZIP, launch `USB-Link.exe`, and approve the one-time signed USB/IP core installation if prompted. No separate upstream GUI is required. R11 adds residual-session release and authorization management. Windows and Linux CI passed; clean-machine installation and all device types are not yet independently validated. Do not expose raw USB/IP. No real endpoint or keys are shipped. The original upstream README is retained below.
 
 ---
 
